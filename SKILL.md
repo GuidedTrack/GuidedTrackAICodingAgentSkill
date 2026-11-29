@@ -28,6 +28,7 @@ The canonical version of this skill lives at **https://github.com/GuidedTrack/Gu
 ## Required Workflow
 
 1. Read [references/complete_guide.md](references/complete_guide.md) before generating, editing, or reviewing GuidedTrack code. If the task needs data that outlives a single run — quotas, running averages, logins, piping answers between surveys — also read [references/custom-services.md](references/custom-services.md).
+   If the program calls any backend with `*service:` (a custom service, your own server, or a third-party API), read the guide's "Security: treat every service request as written by a stranger" before designing the calls or the routes: a backend must never take the caller's identity from the request body.
 2. If the local guide does not fully answer the task, consult [docs.guidedtrack.com](https://docs.guidedtrack.com/) (see the search-index.json method above) and use the relevant official section before proceeding.
 3. When recreating an existing study, first make a compact internal outline of its participant-visible screens: grouped content, display conditions, and next-screen destinations. Use the strongest available structural evidence. Inspect visual sources visually, and do not assume that a physical PDF page equals one survey screen. If a material boundary remains ambiguous, ask the user or state the assumption.
 4. Identify the requested features, question types, navigation, data handling, and response format.

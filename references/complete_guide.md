@@ -685,6 +685,45 @@ Note the `= 1`. `*if: lookupFailed` would fire for EVERYONE here, because the fl
 
 `*service:` is also rejected inside `*events` handlers.
 
+#### Security: treat every service request as written by a stranger
+
+**Design every backend a program calls so that it stays safe when the request did not come from your program at all.** Do not rely on the program, or on GuidedTrack, to have established who is calling.
+
+A `*service:` call starts in the participant's browser, where the interpreter runs. Like any request a browser makes, it can be seen in the browser's developer tools, changed, and sent again, and its `*send:` body can be anything. The headers or credentials registered on the service are added on the way to your backend whatever the body says.
+
+What follows from that:
+
+- **A service secret says the request came through GuidedTrack, nothing more.** It does not say who is calling or whose data they may touch. A backend that checks the secret and then acts on an `email`, `userId`, `token`, or record path from the body lets a caller read or change other people's data by changing that value.
+- **Nothing in the program is a security boundary.** The person running a program controls its variables: any query parameter on the run URL becomes a variable (see the query-parameter notes under "Language Notes"), and the browser console can read and set them. An `*if: isMember` in front of a `*service:` call, a `*login` earlier in the program, or the fact that the program "only ever sends the signed-in person's email" is user experience, not protection. The backend is the only authority.
+- **Do not send anything to the browser before the backend has decided the caller may have it.** A route that returns a whole record and leaves the program to show only part of it has already disclosed the whole record.
+- **Never build a generic route.** A route that takes a database path, a table name, a query selector, or a target URL from the body (`/read` with `{"path": ...}`, `/write`, a pass-through `.search(event.body)`) hands the caller the entire store. Write one route per purpose and have the route compute what it touches.
+- **Avoid `*path: {variable}`.** As described above, a fully interpolated path allows every path on that service for that method, including upstream routes the program never calls. Prefer literal paths, and put the varying part in `*send:`.
+- **A route is exposed by every program that declares it.** A subprogram's paths are allowed on each program that includes it, and one backend is often registered on many programs, so removing a call from one program does not retire the route. The backend has to refuse.
+
+**Where identity can safely come from.** Only from something the browser cannot write:
+
+1. **GuidedTrack's user headers, with care.** For a service added with **Add internal service** (a custom service), GuidedTrack adds `x-guidedtrack-user-id`, and sometimes `x-guidedtrack-user-email`, from the signed-in user's server-side session. (Source: `from_api!`, `accumulate_request_headers` and `should_share_user_email?` in `app/models/service.rb`; `implicitly_allows_identity_sharing_with?` in `app/models/user.rb`.) Three limits:
+	- An external service receives neither header.
+	- The **email** header is sent only when the user is a collaborator on the program, or signed up to GuidedTrack through a program by the same author. The per-program email consent a participant gives to `*database: request` is not consulted. Many ordinary signed-in users therefore arrive with a user id and no email; a backend that assumed the email header was always present locked real users out of their own data (found in production, 2026-11-23).
+	- A missing header must mean "refuse", never "fall back to the body". The headers are also only as good as the backend's own check of the service secret.
+2. **A session your own backend issued** after it verified the person itself (an emailed one-time code, an identity provider's signed token). The program carries the session value and sends it in `*send:`; the backend looks the session up and takes the identity from its own record of it.
+
+Whichever is used, the backend must **ignore any identity the body claims**. The request should say "my record", and the server should decide who "my" is.
+
+**When a caller really is anonymous** (a visitor who has not signed in types an email address), give the route only what a stranger may have. Good shapes: write-only routes that accept one validated item and return nothing about the record; answers reduced to the single fact the flow needs; anything further sent to the address itself (an emailed link or code) rather than returned to the browser. Assume such a route will be called in bulk with guessed addresses.
+
+**Unguessable tokens are bearer credentials.** A long random record token in the body is acceptable as a capability ("whoever holds this may read this report") only if no route hands a token out in exchange for an email, and the token is kept out of URLs where it can be: a token in a link ends up in browser history, analytics, and the `Referer` header sent to other sites.
+
+**Review checklist for any program that calls a backend, yours or one you are editing:**
+
+- For each route: if a stranger sends this request with a body of their choosing, what is the worst that happens?
+- Does any route find a person by something in the body? Does any route return a token or id for an email?
+- Does any route take a path, selector, table, or URL from the body?
+- Is there a `*path:` that is only an interpolation?
+- Is the secret the only check? Then nothing checks who is calling.
+- A third-party API registered directly as a service (an email sender, a payment provider, an LLM API) deserves the same questions, since your key is attached to every allowed path. Where a key can send mail, spend money, or read customer data, put your own backend in between.
+
+
 #### A page reload re-runs the request
 
 When a participant reloads the page, the run resumes at the START of the current page, and a page starts at the first line executed after the previous page's question or button, not at the first visible element. A `*service:` call sitting between the previous question and the text now on screen is therefore part of the current page, and it fires AGAIN on every reload. For a read that is wasted work; for a write (submitting answers, sending an email, charging a card) it is a duplicate.
