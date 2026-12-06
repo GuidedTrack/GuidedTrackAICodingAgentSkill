@@ -218,6 +218,25 @@ When the same scale is used for many questions, define it once as a collection o
 
 `*answers:` also works with `*type: slider` to define labeled stops. Emoji are allowed in answer labels.
 
+**Keep every saved value in the direction of the question's own wording** (see SKILL.md's Authoring Rules): the higher value goes to the answer that means MORE of what the question says, including for reverse-worded items, and reverse-keying is done only when computing a score:
+
+```gt
+>> agree5 = [["Strongly agree", 5], ["Agree", 4], ["Neither agree nor disagree", 3], ["Disagree", 2], ["Strongly disagree", 1]]
+
+*question: I often worry.
+	*answers: agree5
+	*save: worryOften
+
+*question: I feel calm.
+	*answers: agree5
+	*save: feelCalm
+
+-- feelCalm keeps "higher = calmer", like its wording. The anxiety score reverses it, in its own variable:
+>> anxietyScore = (worryOften + (6 - feelCalm)) / 2
+```
+
+The reversal of x on a scale from lo to hi is `lo + hi - x` (here 1 + 5 - x).
+
 Save semantics differ by pattern: with plain indented options, `*save:` stores the LABEL TEXT of the chosen option (e.g. `feelingGood = "Yes"`); with an `*answers:` collection of [label, value] pairs, `*save:` stores the VALUE. This determines what appears in the data CSV, so choose deliberately.
 
 ### Text, paragraph, number, and optional questions
