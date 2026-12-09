@@ -596,7 +596,7 @@ Welcome to the main program!
 
 **A service must be registered before any code can call it.** Open the program's Settings, choose the **Services** tab, and add one:
 
-- **External service** — any HTTP API. You supply a **Name**, a **base URL**, and whatever the provider needs for authentication: HTTP basic auth (username and password) and/or custom headers as Key/Value pairs. Most public APIs fit.
+- **External service** — any HTTP API. You supply a **Name**, a **base URL**, and whatever the provider needs for authentication: HTTP basic auth (username and password) and/or custom headers as Key/Value pairs. Most public APIs fit. **Read "Third-party APIs registered as a service" in the security section below before putting a key here:** the credential is attached to every allowed request, whoever sends it.
 - **Internal service** — a custom service built on GuidedTrack, selected from a dropdown rather than configured by URL. See [custom-services.md](custom-services.md).
 
 The **Name** you give it is the identifier used in code. Nothing in the program's source reveals whether this step was done, so a `*service:` block naming a service that was never registered fails at run time with nothing in the code to point at.
@@ -614,7 +614,7 @@ The **Name** you give it is the identifier used in code. Nothing in the program'
 
 - `*service:` takes the service Name exactly as registered.
 - `*path:` is appended to the base URL from the settings page: base `https://api.example.com` plus `*path: /v0/records` requests `https://api.example.com/v0/records`. Anything you put in the path must be URL-encoded — build it with `.encode("URL")` when it contains variables.
-- `*method:` accepts `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and `HEAD` (case-insensitive). Anything else is a compile error naming the valid verbs.
+- `*method:` accepts `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and `HEAD` (case-insensitive in source; the compiler stores it in lower case). Anything else is a compile error naming the valid verbs.
 - `*send:` carries an association as the request body. With `GET`, it is sent as query parameters instead — the alternative being to write the query string into `*path:` yourself.
 - `*success` and `*error` are indented blocks, not values.
 
@@ -653,9 +653,21 @@ When the request never reached a server there is no HTTP status, so `it["code"]`
 			>> shouldRetry = 0
 ```
 
-Two server-side rules apply before the request goes out (source: `consume` in `app/controllers/services_controller.rb`, `regex_from` in `compiler/lib/guided_track/GT_Program.rb`, and `assemble_service_metadata` in `app/models/build.rb`):
+These server-side rules apply before the request goes out (source: `consume` in `app/controllers/services_controller.rb`, `regex_from` in `compiler/lib/guided_track/GT_Program.rb`, and `assemble_service_metadata` in `app/models/build.rb`):
 
 - **Only paths the compiler saw are allowed.** At compile time every `*path:` in the program and all of its subprograms becomes a pattern: literal text is matched exactly and each `{interpolation}` becomes "anything". At run time a request whose path matches none of them is refused with HTTP 403 and `it["text"]` of the form `GET /the/path not allowed on service "Name"`. A fully interpolated `*path: {path}` allows everything. Caveat, reproduced against the live proxy 2026-10-22 and not explained by the visible check: a path segment that is exactly `.` or `..` is refused even then, so a lone `.` typed as an email address produced that 403.
+- **The allow-list is keyed by the lower-case method, matched exactly.** The compiler lower-cases `*method:` and the interpreter sends that lower-case value, so programs never notice. A request you write by hand to test the proxy must spell it the same way (`"method": "get"`): `"GET"` is refused with the same 403 as a path that is not allowed, which makes the refusal meaningless as a test. (Source: `attribute_nodes/method.rb` in the compiler, `service_calls_allowed` in `app/controllers/services_controller.rb`; live probe 2026-12-09, same path allowed as `get` and refused as `GET`.)
+- **Calls are checked against the program's current build, not the build a run started on.** A run under way keeps the code its browser loaded, but each `*service:` call it makes is looked up in the newest build's allow-list. So when a push removes a `*service:` call, or a `*program:` whose subprogram makes one, every run that started before the push and reaches the old call afterwards gets the 403 above. This includes a push to a shared subprogram: programs that include it are rebuilt at their next run. (Source: `service_metadata` in `services_controller.rb`, which reads the program's build with no reference to the run; seen in production 2026-12-09, when replacing a subprogram's calls refused the old calls of runs already in progress.) When you replace a service call, keep the old path declared until old runs have finished. A block that never executes is enough, because the allow-list is built from what the compiler saw, not from what runs (verified in production 2026-12-09):
+
+```gt
+-- TRANSITIONAL. Never runs. Keeps the old call allowed for runs that started
+-- before the change. Remove once those runs are gone.
+*if: 0 = 1
+	*program: Old Subprogram That Made The Call
+```
+
+The verified case is the one shown, a `*program:` line naming the subprogram that holds the old call. A direct `*service:` block should behave the same if it is moved under the `*if` unchanged, since `regex_from` records every `*path:` the compiler meets, but that form has not been tested live.
+
 - **The path is not URL-encoded for you.** It is spliced into the upstream URL as-is (source: `path_specified_by` in `app/models/service.rb`), so a non-ASCII character such as an em dash reaches the service raw; Beehiiv, for one, answers with an uninformative 400. Encode or validate interpolated values before they go into `*path:`.
 
 **`it` exists only inside that block.** Copy anything you need later into a normal variable, but copy the specific fields rather than the whole response: assigning all of `it` drags the entire payload into the program's CSV export.
@@ -687,7 +699,7 @@ Note the `= 1`. `*if: lookupFailed` would fire for EVERYONE here, because the fl
 
 #### Security: treat every service request as written by a stranger
 
-**Design every backend a program calls so that it stays safe when the request did not come from your program at all.** Do not rely on the program, or on GuidedTrack, to have established who is calling.
+**Design every backend a program calls so that it stays safe when the request did not come from your program at all.** Do not rely on the program, or on GuidedTrack, to have established who is calling. The same applies, more sharply, to a third-party API registered as a service: there you do not control the backend at all, so the only safe design is usually not to register it (see "Third-party APIs registered as a service" below).
 
 A `*service:` call starts in the participant's browser, where the interpreter runs. Like any request a browser makes, it can be seen in the browser's developer tools, changed, and sent again, and its `*send:` body can be anything. The headers or credentials registered on the service are added on the way to your backend whatever the body says.
 
@@ -712,6 +724,16 @@ Whichever is used, the backend must **ignore any identity the body claims**. The
 
 **When a caller really is anonymous** (a visitor who has not signed in types an email address), give the route only what a stranger may have. Good shapes: write-only routes that accept one validated item and return nothing about the record; answers reduced to the single fact the flow needs; anything further sent to the address itself (an emailed link or code) rather than returned to the browser. Assume such a route will be called in bulk with guessed addresses.
 
+**Third-party APIs registered as a service.** Registering a provider's API as an external service with your key in a header is the quickest way to call it, and it publishes that key's abilities: anyone can send any request that matches a path the program declares, and GuidedTrack attaches the key. They need no run, no sign-in, and no knowledge of the key itself. Before doing it, ask what the key can do, not what the program does with it.
+
+- **The exposure is the key's reach, not the program's use.** A program that only ever reads one table still exposes every table, base, list, or account the key can read, on every path its declared patterns match. A "read-only" use is not a read-only key.
+- **Scope the credential to the job.** Where the provider offers restricted keys or tokens (one resource, read-only, one action), register the narrowest one that works. This limits the damage; it does not make the route private.
+- **Check what an included subprogram declares.** A shared or library subprogram's `*path:` lines become your program's allow-list too. One helper whose path is mostly or wholly interpolated (`*path: /lists/{list_id}/members/{anything}`, or `*path: {path}`) gives every program that includes it a wide pattern on that service, with that program's key.
+- **Put your own backend in between whenever the key can read personal data, send email, spend money, place orders, or change records.** The program calls one narrow route of yours ("sign this address up"), and your server holds the provider's key. Design that route by the rules above: fixed recipients and templates, validated input, the minimum returned, identity from a session where it acts on a person.
+- **Bound what an open route can do.** A route a stranger may call will be called in a loop. Limit it per address and per day, cap the total, and alert when the day's count is unusual, so that abuse is both bounded and noticed.
+- **Paid or members-only content cannot be gated in the program.** If a `*service:` call fetches it into the browser, a non-member can make the same call. The membership or purchase check has to happen on the server that returns the content.
+- **Retire what you stop using.** A service left registered on a program keeps working for as long as some build declares a path on it and the key is valid. When a call is removed for good, delete the service from the program and revoke the key at the provider (after the transition described under the server-side rules above).
+
 **Unguessable tokens are bearer credentials.** A long random record token in the body is acceptable as a capability ("whoever holds this may read this report") only if no route hands a token out in exchange for an email, and the token is kept out of URLs where it can be: a token in a link ends up in browser history, analytics, and the `Referer` header sent to other sites.
 
 **Review checklist for any program that calls a backend, yours or one you are editing:**
@@ -721,7 +743,11 @@ Whichever is used, the backend must **ignore any identity the body claims**. The
 - Does any route take a path, selector, table, or URL from the body?
 - Is there a `*path:` that is only an interpolation?
 - Is the secret the only check? Then nothing checks who is calling.
-- A third-party API registered directly as a service (an email sender, a payment provider, an LLM API) deserves the same questions, since your key is attached to every allowed path. Where a key can send mail, spend money, or read customer data, put your own backend in between.
+- Is a third-party API registered directly as a service? What can its key reach beyond what this program uses, and is it the narrowest key the provider offers? Where it can read personal data, send mail, spend money, or change records, put your own backend in between.
+- What do the subprograms this program includes declare on each service? Any wide pattern there is this program's too.
+- Does any call fetch paid or members-only content? Then the server must check entitlement, not the program.
+- Is anything callable in a loop (sending email, creating records, spending credits) without a limit on the server?
+- Does this change remove a service call? Keep the old path declared until runs that started before it have finished.
 
 
 #### A page reload re-runs the request
