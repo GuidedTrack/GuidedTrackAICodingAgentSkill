@@ -233,6 +233,8 @@ cd ~/guidedtrack && PATH="$HOME/bin:$PATH" GT_ENV=production ~/bin/gt create
 
 `gt create` prompts for email, password, then requires typing `production` to confirm.
 
+**`gt create` sends a create request for EVERY file in the current folder and does not check whether a program with that name already exists.** Run it in a folder holding only the new program's file (e.g. copy that one file into a fresh temporary folder and run it there), never in a staging folder that also holds existing programs. To check first whether a name exists, `gt pull -o "<name>"` into a scratch folder: it prints `Program named "<name>" not found` and exits non-zero when it doesn't. (`bin/gt` source, read 2026-12-14; whether GuidedTrack would refuse a duplicate name was not tested, so don't rely on it.)
+
 ### Step 4 — Push the code
 
 Default to `gt push -o "<program name>"` so only the named program is pushed. Always double-quote the name — GuidedTrack program names routinely contain spaces:
@@ -308,7 +310,7 @@ echo "$C" | jq -r '[.[] | objects | .metadata.errors] | flatten | map(select(. !
 
 Three things to know. The `key` (a short slug) is NOT the `id` (a number): `/embed` and run links take the key, while `/programs/{id}.json` takes the id. A null `.job` means nothing needed rebuilding, which is a pass and not a failure. And the `$C` payload also contains the compiled nodes, so it doubles as a check that what you expected — an image URL, a group name — actually reached the program. Verified 2026-08-27.
 
-**A push can be a transient no-op even when the file is fine.** Separately from a syntax error, `gt push` sometimes prints its success line while the site keeps the old bytes, and pushing the identical file again lands it. Treat one push as an attempt, not a result: re-pull, byte-compare, and retry until the site matches, giving up loudly rather than silently after a few tries. Automate this if you push often — the failure is invisible otherwise, and a half-applied set of related programs is worse than none.
+**Right after a push, a pull can still return the OLD version for a few seconds.** When a program's content changed, a pull straight after `gt push` usually returns the previous version, even though the push worked; it matches a few seconds later with no second push. Verified 2026-12-14 over 11 pushes of changed programs: every one failed the immediate re-pull and matched 3-8 seconds later without being pushed again, while pushes of unchanged programs matched at once. This is very likely what earlier looked like "a push that didn't land, landing on the second try". So verify like this: push once; re-pull and byte-compare; on a mismatch WAIT and re-pull (e.g. after 3, 5, 8, 12, 20 seconds) before pushing again; push again only if it still differs after about a minute; give up loudly after a few pushes. Re-pushing at once on every mismatch also works, but takes several pushes for no reason and can report a failure for a push that succeeded. Automate this if you push often: a half-applied set of related programs is worse than none.
 
 **If a push fails, do not assume your local file survived.** A re-pull to verify overwrites the local copy with the site version, so an unverified push followed by a re-pull can silently revert your work. Keep the version you intend to send in a separate staging copy and compare against that.
 

@@ -462,6 +462,30 @@ This will show temporarily.
 *clear
 ```
 
+### Keeping an instruction on screen with *maintain
+
+`*maintain: text` shows the text in a grey box at the top of every page until `*clear`. Use it when a series of questions shares one instruction and each question alone would make no sense without it (e.g. "How important is each value to you?" above questions that are just value names):
+
+```gt
+*button: Begin
+
+*maintain: How important is each of these values to you?
+
+*question: Freedom
+	*answers: importance_options
+	*save: value_freedom
+
+*question: Security
+	*answers: importance_options
+	*save: value_security
+
+*clear
+```
+
+The official docs say both `*maintain` and `*clear` must be "immediately preceded by a question, a button, or a wait period" ([docs](https://docs.guidedtrack.com/manual/additional-keywords/maintaining-text-on-the-screen/)). Put `*clear` directly after the last question of the series, as above, so the box doesn't carry onto the next page. In practice `*maintain` is less strict than that: tested in production 2026-12-14, `*maintain` placed right after a line of plain text, and right after a `*header:`, still showed the box on each following question page and cleared it at `*clear` as intended. So text or a header just before `*maintain` is fine; for `*clear`, following the docs (directly after a question) is what has been tested.
+
+With the back button on (`*settings` / `*back: yes`), a participant who goes back from a `*maintain` section into the section before it still sees the box. The docs' fix: put a `*clear` right before the last question of the earlier section ([docs](https://docs.guidedtrack.com/research-guide/building-user-friendly-surveys/back-arrow/)).
+
 ### Media
 
 ```gt
@@ -471,6 +495,8 @@ This will show temporarily.
 ```
 
 Use those exact placeholder URLs when generating example or template code and no real media URL has been provided. When the user supplies real media URLs (their own CDN, hosted images, etc.), use those instead - and remember that `{variable}` interpolation works inside media URLs.
+
+An `*image:` is shown at the full width of the page's content area whatever its pixel size, so a small image is scaled UP and a tall image can fill the screen (observed 2026-12-13: a 386-pixel-wide picture showed at full page width). To show it smaller, add blank space to the left and right of the image file itself and re-upload it; about 1.2x the picture's width on each side made a tall ladder drawing a comfortable size.
 
 When the user HAS image files but they are not hosted anywhere yet, they must upload them by dragging them into the GuidedTrack code editor; an agent cannot do it. See SKILL.md's "Images And Other Media Assets" for that workflow and for verifying that each resulting URL is wired to the right variable.
 
@@ -915,6 +941,8 @@ Two rules make this safe: (1) initialize any variable the skipped sections would
 
 This works only because `testing` is UNDEFINED for real participants. If any code path sets `testing = 0`, every `*if: testing` block starts running for everyone - see the definedness rule in "Critical Syntax Rules". Prefer leaving it unset over setting it to 0.
 
+**In a subprogram that other programs call, give the test flag a name only it uses** (e.g. `consentModuleTestMode`, not `testing` or `TEST_MODE`). Variables are shared with the caller, and generic names like `TEST_MODE` are often already the host program's own flag. A subprogram that sets `>> TEST_MODE = 0` as a "default" makes every `*if: TEST_MODE` block in the host run for real participants from then on, and a host in its own test mode turns on the subprogram's test screens. Found in a pre-launch review 2026-12-14: the host study really did use `TEST_MODE`.
+
 ### Known public library subprograms
 
 Battle-tested shared programs callable by exact name (remember the "- public" suffix). Contracts observed in production use; verify details in the program itself if behavior surprises you:
@@ -929,7 +957,7 @@ Battle-tested shared programs callable by exact name (remember the "- public" su
 
 ### Primary keywords
 
-The full language specification lists these primary keywords. IMPORTANT: for any keyword that appears here by name but has no syntax or example elsewhere in this guide (e.g. `chart`, `database`, `email`, `login`, `maintain`, `navigation`, `points`, `purchase`, `set`, `settings`, `share`, `summary`), the name-only listing proves the keyword exists but NOT how to use it - look it up in the official docs (search-index.json) before using it, and never infer its syntax:
+The full language specification lists these primary keywords. IMPORTANT: for any keyword that appears here by name but has no syntax or example elsewhere in this guide (e.g. `chart`, `database`, `email`, `login`, `navigation`, `points`, `purchase`, `set`, `settings`, `share`, `summary`), the name-only listing proves the keyword exists but NOT how to use it - look it up in the official docs (search-index.json) before using it, and never infer its syntax:
 
 - `audio`
 - `button`
